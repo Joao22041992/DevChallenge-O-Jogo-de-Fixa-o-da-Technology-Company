@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DevChallenge: HTML, CSS & JS</title>
+    <!-- Carregamento do Tailwind CSS para um design responsivo e moderno -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Configuração de fonte e cores de fundo */
+        body { font-family: 'Inter', sans-serif; background-color: #f7f7f7; }
+        /* Estilos personalizados para o contêiner principal */
+        #game-container {
+            max-width: 90%;
+            margin: 20px auto;
+            min-height: 85vh;
+            display: flex;
+            flex-direction: column;
+            background-color: white;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            padding: 1.5rem;
+        }
+        /* Estilo para botões de resposta, grandes e táteis */
+        .answer-btn {
+            padding: 1rem;
+            margin-top: 0.5rem;
+            border-radius: 0.75rem;
+            font-weight: 600;
+            transition: all 0.2s;
+            text-align: left;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        }
+        .answer-btn:hover:not(:disabled) {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        /* Estilo para a barra de progresso */
+        .progress-bar {
+            height: 10px;
+            background-color: #e5e7eb;
+            border-radius: 9999px;
+            overflow: hidden;
+            margin-bottom: 1rem;
+        }
+        .progress-fill {
+            height: 100%;
+            background-color: #3b82f6; /* Blue 500 */
+            transition: width 0.3s ease-in-out;
+        }
+        /* Estilo para o campo de completar código */
+        #code-input {
+            font-family: 'Courier New', monospace;
+            padding: 0.75rem;
+            border-radius: 0.5rem;
+            border: 2px solid #d1d5db;
+            width: 100%;
+            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+        }
+        /* Estilo para a área de tópicos (antes das perguntas) */
+        #topics-view {
+            max-height: 50vh;
+            overflow-y: auto;
+            background-color: #f9fafb;
+            padding: 1rem;
+            border-radius: 0.75rem;
+        }
+        /* Estilo para o modal de celebração */
+        #celebration-modal {
+            background-color: rgba(0, 0, 0, 0.6);
+            transition: opacity 0.3s ease;
+        }
+    </style>
+    <!-- Configuração para usar a fonte Inter -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+
+    <!-- Biblioteca para a animação de confetes -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+
+    <!-- Importações do Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Variáveis globais (disponíveis no escopo global após a inicialização)
+        window.firebaseApp = null;
+        window.db = null;
+        window.auth = null;
+        window.userId = null;
+        window.userProgressRef = null;
+
+        // Configurações e Inicialização do Firebase
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'dev-challenge-default';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        if (firebaseConfig) {
+            try {
+                // Ativar logs de debug para facilitar a depuração no console
+                setLogLevel('debug');
+                
+                window.firebaseApp = initializeApp(firebaseConfig);
+                window.db = getFirestore(window.firebaseApp);
+                window.auth = getAuth(window.firebaseApp);
+
+                // Autenticação
+                if (initialAuthToken) {
+                    signInWithCustomToken(window.auth, initialAuthToken)
+                        .then((userCredential) => {
+                            window.userId = userCredential.user.uid;
+                            console.log("Firebase: Autenticado com token customizado.");
+                            initializeGame();
+                        })
+                        .catch((error) => {
+                            console.error("Firebase: Erro ao fazer login com token customizado. Tentando anônimo:", error);
+                            signInAnonymously(window.auth)
+                                .then(() => {
+                                    window.userId = window.auth.currentUser.uid;
+                                    initializeGame();
+                                })
+                                .catch((anonError) => console.error("Firebase: Erro ao fazer login anônimo:", anonError));
+                        });
+                } else {
+                    signInAnonymously(window.auth)
+                        .then(() => {
+                            window.userId = window.auth.currentUser.uid;
+                            console.log("Firebase: Autenticado anonimamente.");
+                            initializeGame();
+                        })
+                        .catch((error) => {
+                            console.error("Firebase: Erro ao fazer login anônimo:", error);
+                            // Inicia o jogo em modo local como fallback
+                            initializeGame(); 
+                        });
+                }
+
+            } catch (error) {
+                console.error("Firebase: Erro na inicialização ou configuração:", error);
+                document.getElementById('loading-message').textContent = "Erro ao iniciar o jogo (Firebase). Verifique o console.";
+            }
+        } else {
+             // Modo offline/sem Firebase: o jogo ainda deve iniciar
+            console.warn("Firebase config não encontrado. O progresso NÃO será salvo.");
+            document.getElementById('user-id-display').textContent = "Progresso Local/Anônimo (Não Salvo)";
+            window.userId = 'local-anonymous-user-' + Math.random().toString(36).substring(2, 9);
+            initializeGame();
+        }
+
+        function initializeGame() {
+            // Referência do documento de progresso privado (necessário para o onSnapshot)
+            if (window.db && window.userId) {
+                // Caminho: /artifacts/{appId}/users/{userId}/dev_game_progress
+                window.userProgressRef = doc(window.db, `artifacts/${appId}/users/${window.userId}/dev_game_progress`, 'progress');
+                
+                // Exibir ID do usuário
+                document.getElementById('user-id-display').textContent = `ID Usuário: ${window.userId}`;
+
+                // Iniciar listener de progresso em tempo real
+                onSnapshot(window.userProgressRef, (docSnap) => {
+                    if (docSnap.exists()) {
+                        console.log("Progresso do usuário carregado:", docSnap.data());
+                        window.globalState.progress = docSnap.data();
+                        renderGame(); // Renderiza o jogo com o progresso salvo
+                    } else {
+                        console.log("Nenhum progresso encontrado. Usando estado inicial.");
+                        saveProgress(); // Salva o estado inicial
+                        renderGame();
+                    }
+                }, (error) => {
+                    console.error("Erro ao ouvir o progresso do Firestore:", error);
+                    // Em caso de erro, renderiza o jogo com o estado inicial
+                    renderGame(); 
+                });
+            } else {
+                // Caso não tenha Firebase, carrega o progresso do localStorage
+                loadProgressFromLocalStorage();
+                renderGame();
+            }
+            document.getElementById('loading-message').classList.add('hidden');
+            document.getElementById('language-tabs').classList.remove('hidden');
+        }
+
+        // Funções para salvar/carregar progresso localmente
+        function saveProgressToLocalStorage() {
+            localStorage.setItem('devChallengeProgress', JSON.stringify(window.globalState.progress));
+            console.log("Progresso salvo no localStorage:", window.globalState.progress);
+        }
+
+        function loadProgressFromLocalStorage() {
+            const savedProgress = localStorage.getItem('devChallengeProgress');
+            if (savedProgress) window.globalState.progress = JSON.parse(savedProgress);
+        }
+    </script>
+</head>
+<body class="bg-gray-50 min-h-screen p-4 sm:p-8">
+    <!-- Barra de Menu (Cabeçalho) -->
+    <header class="bg-white shadow-sm mb-8 rounded-lg">
+        <div class="max-w-7xl mx-auto py-4 px-4 sm:px-6 lg:px-8">
+            <p class="text-2xl font-bold text-gray-800">Technology Company</p>
+        </div>
+    </header>
+
+    <!-- O contêiner do jogo foi ajustado para não ter margem no topo -->
+    <div id="game-container" style="margin-top: 0;">
+        <h1 class="text-3xl font-extrabold text-blue-600 mb-2">DevChallenge: O Jogo de Fixação</h1>
+        <p id="user-id-display" class="text-xs text-gray-500 mb-4 truncate">Carregando...</p>
+        
+        <div id="loading-message" class="text-center text-lg text-gray-700 p-8">
+            Aguarde, carregando Firebase e progresso do usuário...
+        </div>
+
+        <!-- Abas de Linguagem -->
+        <div id="language-tabs" class="flex border-b border-gray-200 mb-6 hidden">
+            <button data-lang="html" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 transition-colors duration-200">HTML</button>
+            <button data-lang="css" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 transition-colors duration-200">CSS</button>
+            <button data-lang="js" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 transition-colors duration-200">JavaScript</button>
+        </div>
+
+        <!-- Visão Geral do Progresso -->
+        <div id="progress-status" class="bg-blue-50 p-4 rounded-lg shadow-inner mb-6">
+            <div class="flex justify-between items-center mb-1">
+                <span class="text-sm font-semibold text-blue-700">Nível Atual: <span id="current-level">Básico</span></span>
+                <span class="text-sm font-semibold text-blue-700">Sequência de Vitórias: <span id="win-streak">0</span>/10</span>
+            </div>
+            <div class="progress-bar">
+                <div id="win-streak-fill" class="progress-fill" style="width: 0%;"></div>
+            </div>
+            <p id="level-goal" class="text-xs text-blue-600">Acerte 10 rodadas perfeitas seguidas para avançar.</p>
+        </div>
+
+        <!-- View Principal: Tópicos ou Perguntas -->
+        <div id="main-view" class="flex-grow">
+            <!-- Tópicos a serem estudados (Visão inicial) -->
+            <div id="topics-area" class="p-4">
+                <h2 class="text-xl font-bold text-gray-800 mb-4">Conteúdo Deste Nível</h2>
+                <p id="level-explanation" class="text-gray-600 mb-4"></p>
+                <div id="topics-view">
+                    <!-- Tópicos serão injetados aqui -->
+                </div>
+                <button id="start-quiz-btn" class="w-full mt-6 bg-green-600 text-white font-bold py-3 rounded-xl hover:bg-green-700 transition-colors duration-300">
+                    Iniciar Rodada (5 Perguntas)
+                </button>
+            </div>
+
+            <!-- Área do Quiz (Após iniciar) -->
+            <div id="quiz-area" class="hidden">
+                <div class="bg-gray-100 p-4 rounded-lg mb-4 shadow-sm">
+                    <p class="text-lg font-medium text-gray-700 mb-2">Pergunta <span id="question-index">1</span> de 5</p>
+                    <p id="question-text" class="text-xl font-semibold text-gray-900"></p>
+                </div>
+                
+                <!-- Área de Resposta (Quiz ou Completar) -->
+                <div id="answer-options" class="space-y-3">
+                    <!-- Opções de resposta ou campo de input serão injetados aqui -->
+                </div>
+
+                <!-- Feedback e Botão Próximo -->
+                <div id="feedback-area" class="mt-6 p-4 rounded-lg hidden">
+                    <p id="feedback-message" class="text-lg font-bold"></p>
+                    <p id="correct-answer-display" class="mt-2 text-sm"></p>
+                    <button id="next-question-btn" class="w-full mt-4 bg-blue-600 text-white font-bold py-3 rounded-xl hover:bg-blue-700 transition-colors duration-300">
+                        Próxima Pergunta
+                    </button>
+                    <button id="finish-round-btn" class="w-full mt-4 bg-green-600 text-white font-bold py-3 rounded-xl hover:bg-green-700 transition-colors duration-300 hidden">
+                        Finalizar Rodada
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Modal de Celebração (inicialmente oculto) -->
+    <div id="celebration-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden opacity-0">
+        <div class="bg-white rounded-2xl shadow-2xl p-8 text-center max-w-md w-full transform scale-95 transition-transform duration-300">
+            <h2 class="text-4xl font-extrabold text-yellow-500 mb-4">Parabéns!</h2>
+            <p id="celebration-message" class="text-lg text-gray-700 mb-6">
+                Você dominou todos os níveis!
+            </p>
+            <button id="close-celebration-btn" class="w-full bg-blue-600 text-white font-bold py-3 rounded-xl hover:bg-blue-700 transition-colors duration-300">
+                Continuar Aprendendo
+            </button>
+        </div>
+    </div>
+
+    <!-- Rodapé -->
+    <footer class="text-center mt-8 text-gray-500">
+        <div class="flex justify-center space-x-6">
+            <a href="https://www.instagram.com" target="_blank" rel="noopener noreferrer" class="hover:text-gray-700 transition-colors">
+                <span class="sr-only">Instagram</span>
+                <svg class="h-6 w-6" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12.315 2c2.43 0 2.784.013 3.808.06 1.064.049 1.791.218 2.427.465a4.902 4.902 0 011.772 1.153 4.902 4.902 0 011.153 1.772c.247.636.416 1.363.465 2.427.048 1.024.06 1.378.06 3.808s-.012 2.784-.06 3.808c-.049 1.064-.218 1.791-.465 2.427a4.902 4.902 0 01-1.153 1.772 4.902 4.902 0 01-1.772 1.153c-.636.247-1.363.416-2.427.465-1.024.048-1.378.06-3.808.06s-2.784-.012-3.808-.06c-1.064-.049-1.791-.218-2.427-.465a4.902 4.902 0 01-1.772-1.153 4.902 4.902 0 01-1.153-1.772c-.247-.636-.416-1.363-.465-2.427-.048-1.024-.06-1.378-.06-3.808s.012-2.784.06-3.808c.049-1.064.218-1.791.465-2.427a4.902 4.902 0 011.153-1.772A4.902 4.902 0 016.08 2.525c.636-.247 1.363-.416 2.427-.465C9.53 2.013 9.884 2 12.315 2zM12 7a5 5 0 100 10 5 5 0 000-10zm0 8a3 3 0 110-6 3 3 0 010 6zm5.25-9.75a1.25 1.25 0 100 2.5 1.25 1.25 0 000-2.5z" clip-rule="evenodd" /></svg>
+            </a>
+            <a href="https://www.linkedin.com" target="_blank" rel="noopener noreferrer" class="hover:text-gray-700 transition-colors">
+                <span class="sr-only">LinkedIn</span>
+                <svg class="h-6 w-6" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 2h-17A1.5 1.5 0 002 3.5v17A1.5 1.5 0 003.5 22h17a1.5 1.5 0 001.5-1.5v-17A1.5 1.5 0 0020.5 2zM8 19H5v-9h3zM6.5 8.25A1.75 1.75 0 118.25 6.5 1.75 1.75 0 016.5 8.25zM19 19h-3v-4.74c0-1.42-.6-1.93-1.38-1.93A1.74 1.74 0 0013 14.19a.66.66 0 000 .14V19h-3v-9h2.9v1.3a3.11 3.11 0 012.7-1.4c1.55 0 3.36.86 3.36 4.42V19z"></path></svg>
+            </a>
+        </div>
+        <p class="mt-4 text-sm">&copy; 2024 Technology Company. Todos os direitos reservados.</p>
+    </footer>
+
+    <script type="module">
+        // =========================================================
+        // 1. DADOS DAS QUESTÕES (Conteúdo para Fixação)
+        // =========================================================
+
+        const levels = { 'basico': 'Básico', 'medio': 'Médio', 'avancado': 'Avançado' };
+        
+        // Define a estrutura de dados para o jogo
+        const quizData = {
+            html: {
+                basico: {
+                    explanation: 'Neste nível, vamos focar nos blocos de construção essenciais de qualquer página web. Você praticará a estrutura básica de um documento HTML e as tags mais comuns para criar textos, links e imagens.',
+                    topics: [
+                        'Estrutura básica: `<!DOCTYPE html>`, `<html>`, `<head>`, `<body>`.',
+                        'Tags essenciais para texto: `<h1>` a `<h6>`, `<p>`, `<strong>`, `<em>`.',
+                        'Links e Imagens: `<a>` e `<img>` (atributos `href`, `src`, `alt`).',
+                        'Listas: Não ordenadas (`<ul>`, `<li>`) e Ordenadas (`<ol>`, `<li>`).'
+                    ],
+                    questions: [
+                        { type: 'quiz', text: 'Qual tag define o parágrafo de texto?', options: ['<section>', '<p>', '<article>', '<span>'], answer: '<p>' },
+                        { type: 'fill', text: 'A tag para incluir uma imagem é ____.', answer: '<img>' },
+                        { type: 'quiz', text: 'Onde o CSS externo é linkado no documento HTML?', options: ['<footer>', '<body>', '<head>', '<main>'], answer: '<head>' },
+                        { type: 'fill', text: 'O atributo que define o endereço de um link `<a>` é ____.', answer: 'href' },
+                        { type: 'quiz', text: 'Qual tag cria uma lista numerada?', options: ['<ul>', '<li>', '<dl>', '<ol>'], answer: '<ol>' }
+                    ]
+                },
+                medio: {
+                    explanation: 'Aqui, avançamos para a organização do conteúdo de forma semântica e a criação de interatividade com formulários. O HTML semântico ajuda os navegadores e mecanismos de busca a entenderem melhor sua página.',
+                    topics: [
+                        'HTML Semântico: `<header>`, `<nav>`, `<main>`, `<section>`, `<article>`, `<footer>`.',
+                        'Estrutura de Formulários: `<form>`, `<input>`, `<textarea>`, `<select>`.',
+                        'Validação de Formulários: Atributos `required` e `pattern`.',
+                        'Mídia e Tabelas: `<audio>`, `<video>` e estrutura de tabelas (`<thead>`, `<tbody>`).'
+                    ],
+                    questions: [
+                        { type: 'fill', text: 'A tag semântica principal para o conteúdo central e único de uma página é ____.', answer: '<main>' },
+                        { type: 'quiz', text: 'Qual atributo torna um campo obrigatório em um formulário?', options: ['validate', 'needed', 'required', 'must'], answer: 'required' },
+                        { type: 'fill', text: 'O elemento dentro de um `<form>` que permite entrada de múltiplas linhas de texto é ____.', answer: '<textarea>' },
+                        { type: 'quiz', text: 'Qual elemento agrupa as linhas de cabeçalho em uma tabela?', options: ['<tfoot>', '<tr>', '<thead>', '<th>'], answer: '<thead>' },
+                        { type: 'fill', text: 'Para incluir um arquivo de áudio no HTML, usamos a tag ____.', answer: '<audio>' }
+                    ]
+                },
+                avancado: {
+                    explanation: 'Neste nível avançado, exploraremos APIs do navegador que permitem criar experiências web mais ricas e dinâmicas, como armazenar dados no navegador do usuário e melhorar a acessibilidade.',
+                    topics: [
+                        'Armazenamento Local: `localStorage` e `sessionStorage`.',
+                        'Geolocation e Drag/Drop API.',
+                        'Custom Data Attributes (`data-*`).',
+                        'Acessibilidade (ARIA): Atributos `aria-label`, `role`.',
+                        'Comunicação segura com Iframes (`sandbox`).'
+                    ],
+                    questions: [
+                        { type: 'quiz', text: 'Qual API do HTML5 permite armazenar dados permanentemente no navegador?', options: ['fetch', 'Cookies', 'localStorage', 'sessionStorage'], answer: 'localStorage' },
+                        { type: 'fill', text: 'Para adicionar informações personalizadas a uma tag HTML, mas que não afetam o estilo, usamos o atributo ____.', answer: 'data-*' },
+                        { type: 'quiz', text: 'Para melhorar a acessibilidade de um botão com ícone, adicionamos qual atributo ARIA?', options: ['aria-hidden', 'aria-title', 'aria-role', 'aria-label'], answer: 'aria-label' },
+                        { type: 'fill', text: 'A propriedade ____ é usada em Iframes para restringir a execução de scripts e popups.', answer: 'sandbox' },
+                        { type: 'quiz', text: 'Qual objeto global do JS armazena a API de Geolocation?', options: ['document', 'navigator', 'window', 'location'], answer: 'navigator' }
+                    ]
+                }
+            },
+            css: {
+                basico: {
+                    explanation: 'Vamos começar com o fundamental do CSS: como aplicar estilos aos seus elementos HTML. Você aprenderá a usar seletores para mirar em elementos específicos e a manipular cores, fontes e o Box Model (o conceito de caixas no CSS).',
+                    topics: [
+                        'Sintaxe CSS: Seletores, Propriedades, Valores.',
+                        'Tipos de Seletores: Tag, Classe (`.`), ID (`#`).',
+                        'Propriedades de Estilo: `color`, `background`, `font-size`.',
+                        'Modelo de Caixa (Box Model): `margin`, `border`, `padding`.'
+                    ],
+                    questions: [
+                        { type: 'fill', text: 'Para selecionar todos os elementos com a classe `menu`, usamos o seletor ____.', answer: '.menu' },
+                        { type: 'quiz', text: 'Qual propriedade define o espaço *externo* de um elemento?', options: ['padding', 'spacing', 'border', 'margin'], answer: 'margin' },
+                        { type: 'fill', text: 'O seletor mais específico no CSS (com maior prioridade) é o de ____.', answer: 'ID' },
+                        { type: 'quiz', text: 'A ordem correta do Box Model de dentro para fora é:', options: ['Margin, Border, Padding, Content', 'Content, Padding, Border, Margin', 'Padding, Margin, Border, Content', 'Content, Border, Padding, Margin'], answer: 'Content, Padding, Border, Margin' },
+                        { type: 'fill', text: 'Para alterar a cor de fundo de um elemento, usamos a propriedade ____.', answer: 'background-color' }
+                    ]
+                },
+                medio: {
+                    explanation: 'Este nível foca em layout e responsividade. Você aprenderá a posicionar elementos de forma precisa e a criar layouts flexíveis com Flexbox e Grid, garantindo que seu site fique ótimo em qualquer tamanho de tela usando Media Queries.',
+                    topics: [
+                        'Posicionamento e Display: `block`, `inline`, `absolute`, `fixed`, `sticky`.',
+                        'Flexbox: `display: flex`, `justify-content`, `align-items`.',
+                        'CSS Grid: `display: grid`, `grid-template-columns`.',
+                        'Responsividade: Media Queries (`@media`).'
+                    ],
+                    questions: [
+                        { type: 'quiz', text: 'Qual valor da propriedade `display` é fundamental para o Flexbox?', options: ['inline-flex', 'grid', 'flex', 'block-flex'], answer: 'flex' },
+                        { type: 'fill', text: 'Para aplicar estilos específicos em telas menores que $768px$, usamos a regra ____.', answer: '@media screen and (max-width: 767px)' },
+                        { type: 'quiz', text: 'Qual propriedade define a organização dos itens ao longo do eixo principal no Flexbox?', options: ['align-items', 'flex-basis', 'justify-content', 'flex-wrap'], answer: 'justify-content' },
+                        { type: 'fill', text: 'O posicionamento que fixa um elemento na tela, mesmo com rolagem, é o ____.', answer: 'fixed' },
+                        { type: 'quiz', text: 'A principal diferença do CSS Grid para o Flexbox é que o Grid é ____.', options: ['Unidimensional', 'Mais lento', 'Bidimensional', 'Apenas para cabeçalhos'], answer: 'Bidimensional' }
+                    ]
+                },
+                avancado: {
+                    explanation: 'Aqui, você dominará técnicas avançadas para criar interfaces dinâmicas e reutilizáveis. Vamos cobrir animações, transformações 2D/3D e o uso de variáveis CSS para manter seu código limpo e fácil de manter.',
+                    topics: [
+                        'Seletores Avançados: Pseudo-classes (`:hover`), Pseudo-elementos (`::before`).',
+                        'Especificidade e Cascata.',
+                        'Transições (`transition`) e Animações (`@keyframes`).',
+                        'Transformações (`transform`): `rotate`, `scale`, `translate`.',
+                        'CSS Custom Properties (Variáveis CSS).'
+                    ],
+                    questions: [
+                        { type: 'fill', text: 'Para criar uma variável CSS, usamos a sintaxe ____: valor;.', answer: '--nome-variavel' },
+                        { type: 'quiz', text: 'Qual pseudo-elemento é usado para inserir conteúdo *antes* do conteúdo de um elemento?', options: ['::after', '::before', ':first-child', ':before'], answer: '::before' },
+                        { type: 'fill', text: 'A propriedade que controla a duração de uma transição CSS é ____.', answer: 'transition-duration' },
+                        { type: 'quiz', text: 'Para girar um elemento 90 graus, usamos `transform: ____`', options: ['scale(90deg)', 'rotate(90deg)', 'translate(90deg)', 'skew(90deg)'], answer: 'rotate(90deg)' },
+                        { type: 'quiz', text: 'Qual seletor tem a maior especificidade?', options: ['!important', 'Estilo inline', 'ID (#)', 'Classe (.)'], answer: 'Estilo inline' }
+                    ]
+                }
+            },
+            js: {
+                basico: {
+                    explanation: 'Bem-vindo ao JavaScript! Neste nível, você aprenderá os conceitos básicos da linguagem, como criar variáveis para armazenar dados, usar operadores para realizar cálculos e tomar decisões com estruturas condicionais.',
+                    topics: [
+                        'Variáveis: `var`, `let`, `const` e escopo.',
+                        'Tipos de Dados: `String`, `Number`, `Boolean`, `null`, `undefined`.',
+                        'Operadores: Aritméticos, Comparação, Lógicos.',
+                        'Estruturas Condicionais: `if/else`, `switch`.',
+                        'Funções: Declaração e Chamada.'
+                    ],
+                    questions: [
+                        { type: 'quiz', text: 'Qual palavra-chave declara uma variável que não pode ser reatribuída?', options: ['var', 'let', 'const', 'static'], answer: 'const' },
+                        { type: 'fill', text: 'Para verificar igualdade de valor E tipo, usamos o operador ____.', answer: '===' },
+                        { type: 'quiz', text: 'Qual função é usada para imprimir algo no console do navegador?', options: ['console.print()', 'console.log()', 'document.write()', 'alert()'], answer: 'console.log()' },
+                        { type: 'fill', text: 'O tipo de dado para verdadeiro ou falso é ____.', answer: 'Boolean' },
+                        { type: 'quiz', text: 'Como se declara uma função em JavaScript?', options: ['function: myFunction()', 'def myFunction()', 'function myFunction()', 'new function()'], answer: 'function myFunction()' }
+                    ]
+                },
+                medio: {
+                    explanation: 'Agora que você conhece o básico, vamos interagir com a página. Você aprenderá a manipular elementos HTML (o DOM), a responder a ações do usuário (eventos) e a trabalhar com listas de dados (arrays) e estruturas complexas (objetos).',
+                    topics: [
+                        'Arrays: Métodos como `map`, `filter`, `reduce`.',
+                        'Objetos: Propriedades, Métodos, `this`.',
+                        'DOM (Document Object Model): Selecionar e manipular elementos.',
+                        'Eventos: `addEventListener` e `event object`.',
+                        'Loops: `for`, `while`, `forEach`.'
+                    ],
+                    questions: [
+                        { type: 'fill', text: 'Para selecionar um elemento pelo seu ID, usamos `document.____("meuId")`.', answer: 'getElementById' },
+                        { type: 'quiz', text: 'Qual método de array cria um novo array com todos os elementos que passam em um teste?', options: ['map', 'forEach', 'filter', 'reduce'], answer: 'filter' },
+                        { type: 'fill', text: 'Para adicionar um ouvinte de evento a um botão, usamos o método ____.', answer: 'addEventListener' },
+                        { type: 'quiz', text: 'Dentro de um método de objeto, o que a palavra-chave `this` geralmente se refere?', options: ['À função', 'Ao objeto global (window)', 'Ao próprio objeto', 'Ao elemento pai'], answer: 'Ao próprio objeto' },
+                        { type: 'fill', text: 'O método que transforma uma string JSON em um objeto JavaScript é `JSON.____()`.', answer: 'parse' }
+                    ]
+                },
+                avancado: {
+                    explanation: 'Neste nível, você se tornará um desenvolvedor JavaScript moderno. Abordaremos código assíncrono para lidar com tarefas demoradas (como buscar dados de um servidor), sintaxe ES6+ para escrever código mais limpo e como organizar seu código em módulos.',
+                    topics: [
+                        'Assincronismo: Promises, `async/await`.',
+                        'API Fetch: Fazer requisições HTTP.',
+                        'ES6+: Arrow Functions, Destructuring, Spread Operator.',
+                        'Módulos: `import` e `export`.',
+                        'Tratamento de Erros: `try...catch`.'
+                    ],
+                    questions: [
+                        { type: 'quiz', text: 'Qual é a maneira moderna de lidar com código assíncrono, tornando-o mais legível?', options: ['Callbacks', 'Promises', 'async/await', 'setTimeout'], answer: 'async/await' },
+                        { type: 'fill', text: 'Para fazer uma requisição GET para uma API, usamos a função ____.', answer: 'fetch' },
+                        { type: 'quiz', text: 'Qual sintaxe permite "desempacotar" valores de arrays ou propriedades de objetos em variáveis distintas?', options: ['Spread (...)', 'Destructuring', 'Arrow Function', 'Rest parameters'], answer: 'Destructuring' },
+                        { type: 'fill', text: 'A palavra-chave usada para exportar funções ou variáveis de um módulo é ____.', answer: 'export' },
+                        { type: 'quiz', text: 'Qual bloco é usado para capturar erros em código que pode falhar?', options: ['try...fail', 'if...error', 'do...while', 'try...catch'], answer: 'try...catch' }
+                    ]
+                }
+            }
+        };
+
+        // =========================================================
+        // 2. ESTADO GLOBAL DO JOGO
+        // =========================================================
+        window.globalState = {
+            currentLang: 'html',
+            currentLevel: 'basico',
+            inQuiz: false,
+            currentQuestionIndex: 0,
+            currentRoundQuestions: [],
+            correctAnswersInRound: 0,
+            progress: {
+                html: { level: 'basico', winStreak: 0 },
+                css: { level: 'basico', winStreak: 0 },
+                js: { level: 'basico', winStreak: 0 }
+            }
+        };
+
+        // =========================================================
+        // 3. FUNÇÕES DE RENDERIZAÇÃO E LÓGICA DO JOGO
+        // =========================================================
+
+        // Elementos da UI
+        const ui = {
+            tabs: document.querySelectorAll('.tab-btn'),
+            progressStatus: document.getElementById('progress-status'),
+            currentLevelDisplay: document.getElementById('current-level'),
+            winStreakDisplay: document.getElementById('win-streak'),
+            winStreakFill: document.getElementById('win-streak-fill'),
+            levelGoal: document.getElementById('level-goal'),
+            mainView: document.getElementById('main-view'),
+            topicsArea: document.getElementById('topics-area'),
+            levelExplanation: document.getElementById('level-explanation'),
+            topicsView: document.getElementById('topics-view'),
+            startQuizBtn: document.getElementById('start-quiz-btn'),
+            quizArea: document.getElementById('quiz-area'),
+            questionIndex: document.getElementById('question-index'),
+            questionText: document.getElementById('question-text'),
+            answerOptions: document.getElementById('answer-options'),
+            feedbackArea: document.getElementById('feedback-area'),
+            feedbackMessage: document.getElementById('feedback-message'),
+            correctAnswerDisplay: document.getElementById('correct-answer-display'),
+            nextQuestionBtn: document.getElementById('next-question-btn'),
+            finishRoundBtn: document.getElementById('finish-round-btn'),
+            celebrationModal: document.getElementById('celebration-modal'),
+            celebrationMessage: document.getElementById('celebration-message')
+        };
+
+        // Função principal para renderizar o estado atual do jogo
+        window.renderGame = function() {
+            const lang = globalState.currentLang;
+            const level = globalState.progress[lang].level;
+            globalState.currentLevel = level;
+
+            // Atualiza abas ativas
+            ui.tabs.forEach(tab => {
+                tab.classList.toggle('border-blue-600', tab.dataset.lang === lang);
+                tab.classList.toggle('text-blue-600', tab.dataset.lang === lang);
+                tab.classList.toggle('border-transparent', tab.dataset.lang !== lang);
+                tab.classList.toggle('text-gray-500', tab.dataset.lang !== lang);
+            });
+
+            // Atualiza status de progresso
+            ui.currentLevelDisplay.textContent = levels[level];
+            const winStreak = globalState.progress[lang].winStreak;
+            const winStreakGoal = 5; // Meta de 5 vitórias, como solicitado
+            ui.winStreakDisplay.textContent = `${winStreak}/${winStreakGoal}`;
+            ui.winStreakFill.style.width = `${(winStreak / winStreakGoal) * 100}%`;
+            ui.levelGoal.textContent = `Acerte ${winStreakGoal} rodadas perfeitas seguidas para avançar para o nível ${levels[getNextLevel(level)] || 'Máximo'}.`;
+
+            if (globalState.inQuiz) {
+                ui.topicsArea.classList.add('hidden');
+                ui.quizArea.classList.remove('hidden');
+                renderQuestion();
+            } else {
+                ui.topicsArea.classList.remove('hidden');
+                ui.quizArea.classList.add('hidden');
+                renderTopics();
+                ui.feedbackArea.classList.add('hidden'); // Esconde feedback ao voltar
+            }
+        }
+
+        function renderTopics() {
+            const { topics, explanation } = quizData[globalState.currentLang][globalState.currentLevel];
+            ui.levelExplanation.textContent = explanation;
+            ui.topicsView.innerHTML = topics.map(topic => `<li class="mb-2 text-gray-700">${topic}</li>`).join('');
+        }
+
+        function renderQuestion() {
+            const question = globalState.currentRoundQuestions[globalState.currentQuestionIndex];
+            ui.questionIndex.textContent = globalState.currentQuestionIndex + 1;
+            ui.questionText.textContent = question.text;
+            ui.feedbackArea.classList.add('hidden');
+            ui.answerOptions.innerHTML = ''; // Limpa opções anteriores
+
+            if (question.type === 'quiz') {
+                const shuffledOptions = [...question.options].sort(() => Math.random() - 0.5);
+                shuffledOptions.forEach(option => {
+                    const button = document.createElement('button');
+                    button.className = 'answer-btn w-full bg-white hover:bg-gray-100 text-gray-800';
+                    button.textContent = option; // O texto do botão é a própria opção
+                    button.onclick = (event) => handleAnswer(option, event.target);
+                    ui.answerOptions.appendChild(button);
+                });
+            } else if (question.type === 'fill') {
+                const input = document.createElement('input');
+                input.id = 'code-input';
+                input.type = 'text';
+                input.placeholder = 'Digite sua resposta aqui...';
+                input.onkeydown = (e) => { if (e.key === 'Enter') handleAnswer(input.value.trim(), input); };
+                ui.answerOptions.appendChild(input);
+
+                const submitBtn = document.createElement('button');
+                submitBtn.className = 'w-full mt-4 bg-blue-600 text-white font-bold py-2 rounded-lg hover:bg-blue-700';
+                submitBtn.textContent = 'Verificar Resposta';
+                submitBtn.onclick = () => handleAnswer(input.value.trim(), input);
+                ui.answerOptions.appendChild(submitBtn);
+                input.focus();
+            }
+        }
+
+        function handleAnswer(selectedAnswer, element) {
+            const question = globalState.currentRoundQuestions[globalState.currentQuestionIndex];
+            // Normaliza a resposta para comparação (remove espaços e converte para minúsculas)
+            const isCorrect = selectedAnswer.trim().toLowerCase() === question.answer.trim().toLowerCase();
+
+            if (isCorrect) {
+                globalState.correctAnswersInRound++;
+            }
+
+            showFeedback(isCorrect, question.answer, element);
+        }
+
+        function showFeedback(isCorrect, correctAnswer, selectedElement) {
+            // Desabilita todos os botões e inputs para evitar múltiplas respostas
+            ui.answerOptions.querySelectorAll('button, input').forEach(el => el.disabled = true);
+
+            ui.feedbackArea.classList.remove('hidden');
+            if (isCorrect) {
+                // Feedback geral
+                ui.feedbackMessage.textContent = 'Correto!';
+                ui.feedbackMessage.className = 'text-lg font-bold text-green-600';
+                ui.correctAnswerDisplay.textContent = '';
+
+                // Feedback visual no elemento selecionado
+                selectedElement.classList.remove('bg-white', 'border-gray-300');
+                selectedElement.classList.add('bg-green-100', 'border-green-500', 'border-2');
+
+            } else {
+                // Feedback geral
+                ui.feedbackMessage.textContent = 'Incorreto!';
+                ui.feedbackMessage.className = 'text-lg font-bold text-red-600';
+                ui.correctAnswerDisplay.innerHTML = `A resposta correta é: <code class="bg-gray-200 p-1 rounded">${correctAnswer}</code>`;
+
+                // Feedback visual no elemento selecionado (vermelho)
+                selectedElement.classList.remove('bg-white', 'border-gray-300');
+                selectedElement.classList.add('bg-red-100', 'border-red-500', 'border-2');
+
+                // Encontra e destaca a resposta correta (verde) para questões de quiz
+                if (selectedElement.tagName === 'BUTTON') {
+                    const buttons = ui.answerOptions.querySelectorAll('button.answer-btn');
+                    buttons.forEach(button => {
+                        if (button.textContent.trim().toLowerCase() === correctAnswer.trim().toLowerCase()) {
+                            button.classList.remove('bg-white');
+                            button.classList.add('bg-green-100', 'border-green-500', 'border-2');
+                        }
+                    });
+                }
+            }
+
+            // Decide qual botão mostrar: Próxima Pergunta ou Finalizar Rodada
+            const isLastQuestion = globalState.currentQuestionIndex === globalState.currentRoundQuestions.length - 1;
+            if (isLastQuestion) {
+                ui.nextQuestionBtn.classList.add('hidden');
+                ui.finishRoundBtn.classList.remove('hidden');
+            } else {
+                ui.nextQuestionBtn.classList.remove('hidden');
+                ui.finishRoundBtn.classList.add('hidden');
+            }
+        }
+
+        function nextQuestion() {
+            globalState.currentQuestionIndex++;
+            renderQuestion();
+        }
+
+        function finishRound() {
+            const lang = globalState.currentLang;
+            const progress = globalState.progress[lang];
+            const winStreakGoal = 5;
+
+            // Verifica se a rodada foi perfeita (todas as 5 respostas corretas)
+            if (globalState.correctAnswersInRound === globalState.currentRoundQuestions.length) {
+                progress.winStreak++;
+                // Verifica se o usuário atingiu a meta para avançar de nível
+                if (progress.winStreak >= winStreakGoal) { 
+                    const currentLevel = progress.level;
+                    const nextLevel = getNextLevel(currentLevel);
+                    if (nextLevel) {
+                        progress.level = nextLevel;
+                        progress.winStreak = 0; // Reseta a sequência para o novo nível
+                        alert(`Parabéns! Você avançou para o nível ${levels[nextLevel]} em ${lang.toUpperCase()}!`);
+                    } else if (currentLevel === 'avancado') {
+                        // O usuário completou o nível avançado!
+                        // A sequência de vitórias não é resetada para mostrar que ele completou.
+                        // Dispara a celebração!
+                        showCompletionCelebration(lang);
+                    }
+                }
+            } else {
+                // Se errar qualquer questão, a sequência de vitórias é zerada
+                progress.winStreak = 0;
+            }
+
+            // Salva o progresso
+            saveProgress();
+
+            // Volta para a tela de tópicos
+            globalState.inQuiz = false;
+            renderGame();
+        }
+
+        function showCompletionCelebration(lang) {
+            const modal = ui.celebrationModal;
+            ui.celebrationMessage.textContent = `Você dominou todos os níveis de ${lang.toUpperCase()}! Continue praticando para manter suas habilidades afiadas.`;
+            
+            // Mostra o modal com animação
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+                modal.querySelector('div').classList.remove('scale-95');
+            }, 10);
+
+            // Dispara a animação de confetes
+            const duration = 5 * 1000;
+            const animationEnd = Date.now() + duration;
+            const defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 100 };
+
+            function randomInRange(min, max) {
+                return Math.random() * (max - min) + min;
+            }
+
+            const interval = setInterval(function() {
+                const timeLeft = animationEnd - Date.now();
+                if (timeLeft <= 0) return clearInterval(interval);
+
+                const particleCount = 50 * (timeLeft / duration);
+                // Lança confetes de ambos os lados
+                confetti({ ...defaults, particleCount, origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 } });
+                confetti({ ...defaults, particleCount, origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 } });
+            }, 250);
+        }
+
+
+        // =========================================================
+        // 4. INICIALIZAÇÃO E EVENT LISTENERS
+        // =========================================================
+        function getNextLevel(currentLevel) {
+            const order = ['basico', 'medio', 'avancado'];
+            const currentIndex = order.indexOf(currentLevel);
+            return order[currentIndex + 1];
+        }
+
+        // Event listeners para as abas
+        ui.tabs.forEach(tab => {
+            tab.addEventListener('click', () => {
+                globalState.currentLang = tab.dataset.lang;
+                globalState.inQuiz = false; // Sempre volta para a tela de tópicos ao trocar de linguagem
+                renderGame();
+            });
+        });
+
+        // Event listener para iniciar o quiz
+        ui.startQuizBtn.addEventListener('click', () => {
+            globalState.inQuiz = true;
+            globalState.currentQuestionIndex = 0;
+            globalState.correctAnswersInRound = 0;
+            
+            // Garante que os botões de feedback estejam no estado inicial
+            ui.finishRoundBtn.classList.add('hidden');
+
+            // Seleciona 5 perguntas aleatórias do nível atual
+            const allQuestions = quizData[globalState.currentLang][globalState.currentLevel].questions;
+            globalState.currentRoundQuestions = [...allQuestions].sort(() => 0.5 - Math.random()).slice(0, 5);
+            
+            renderGame();
+        });
+
+        // Event listeners para os botões de navegação do quiz
+        ui.nextQuestionBtn.addEventListener('click', nextQuestion);
+        ui.finishRoundBtn.addEventListener('click', finishRound);
+
+        // Event listener para fechar o modal de celebração
+        document.getElementById('close-celebration-btn').addEventListener('click', () => {
+            const modal = ui.celebrationModal;
+            modal.classList.add('opacity-0');
+            modal.querySelector('div').classList.add('scale-95');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 300); // Aguarda a transição de CSS terminar
+        });
+
+        // Função para salvar o progresso (online e offline)
+        async function saveProgress() {
+            // Salva no Firebase se estiver conectado
+            if (window.userProgressRef) {
+                try {
+                    await setDoc(window.userProgressRef, globalState.progress);
+                    console.log("Progresso salvo no Firebase:", globalState.progress);
+                } catch (error) {
+                    console.error("Erro ao salvar progresso:", error);
+                    saveProgressToLocalStorage(); // Fallback para local se o Firebase falhar
+                }
+            } else {
+                // Salva localmente se não houver conexão com o Firebase
+                console.log("Modo offline. Progresso não foi salvo na nuvem.");
+                saveProgressToLocalStorage();
+            }
+        }
+
+    </script>
+</body>
+</html>
